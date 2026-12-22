@@ -4,6 +4,8 @@
 //! - 专用显存 = 非 aperture 段的驻留字节；共享 GPU 内存 = aperture 段（系统内存）的驻留字节。
 //! - 温度、风扇、功耗来自 KMTQAITYPE_ADAPTERPERFDATA（WDDM 2.4+），驱动不报告时为 None。
 
+use std::collections::HashMap;
+
 use windows::Wdk::Graphics::Direct3D::{
     D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTER_PERFDATACAPS, D3DKMT_ADAPTERADDRESS,
     D3DKMT_CLOSEADAPTER, D3DKMT_NODEMETADATA, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
@@ -20,6 +22,8 @@ use windows::Win32::Foundation::{HANDLE, LUID};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
 };
+
+use crate::pdh;
 
 /// 一类引擎：名称与它包含的节点（在本适配器内的序号）。
 pub struct Engine {
@@ -296,6 +300,78 @@ impl GpuMonitor {
     }
 }
 
+/// 一个进程的 GPU 用量。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ProcessGpu {
+    pub usage: f32,
+    pub dedicated: u64,
+    pub shared: u64,
+}
+
+/// 虚拟机（WSL 2、Hyper-V 的 GPU-P）的 GPU 用量。
+///
+/// 虚拟机里的每个 GPU 进程在宿主上都是一份挂在 vmwp.exe 名下的独立统计，而 vmwp 以虚拟机专用
+/// 账户运行，没有管理员权限时打不开句柄，D3DKMT 的逐进程查询无从下手。性能计数器不需要句柄，
+/// 且每份统计各是一个（同名）实例，加起来就是整台虚拟机的用量。
+pub struct VmMonitor(pdh::Query<3>);
+
+impl VmMonitor {
+    /// `pid` 是虚拟机的 vmwp.exe。计数器不可用时返回 None。
+    pub fn new(pid: u32) -> Option<Self> {
+        pdh::Query::new([
+            &format!(r"\GPU Process Memory(pid_{pid}_*)\Dedicated Usage"),
+            &format!(r"\GPU Process Memory(pid_{pid}_*)\Shared Usage"),
+            &format!(r"\GPU Engine(pid_{pid}_*)\Utilization Percentage"),
+        ])
+        .map(Self)
+    }
+
+    /// 只统计 `monitor` 里的适配器（排除镜像真实显卡的虚拟适配器）。虚拟机没用 GPU 时全为 0，
+    /// 之后出现的客户机进程由通配符自动纳入，不必重建查询。
+    pub fn sample(&mut self, monitor: &GpuMonitor) -> ProcessGpu {
+        if !self.0.collect() {
+            return ProcessGpu::default();
+        }
+        let known = |name: &str| {
+            instance_luid(name).filter(|l| monitor.adapters.iter().any(|a| a.luid == *l))
+        };
+        let (mut dedicated, mut shared) = (0.0, 0.0);
+        self.0.for_each(0, |name, v| {
+            if known(name).is_some() {
+                dedicated += v;
+            }
+        });
+        self.0.for_each(1, |name, v| {
+            if known(name).is_some() {
+                shared += v;
+            }
+        });
+        // 同名实例是不同客户机进程在同一个引擎上的占用，先相加，再取最忙的引擎。
+        let mut engines: HashMap<String, f64> = HashMap::new();
+        self.0.for_each(2, |name, v| {
+            if known(name).is_some() {
+                *engines.entry(name.to_string()).or_default() += v;
+            }
+        });
+        ProcessGpu {
+            usage: engines.into_values().fold(0.0, f64::max).min(100.0) as f32,
+            dedicated: dedicated as u64,
+            shared: shared as u64,
+        }
+    }
+}
+
+/// 从 GPU 计数器的实例名（`pid_1_luid_0x高位_0x低位_phys_0…`）取出适配器 LUID。
+fn instance_luid(name: &str) -> Option<LUID> {
+    let mut parts = name.split_once("_luid_")?.1.split('_');
+    let mut hex = || u32::from_str_radix(parts.next()?.strip_prefix("0x")?, 16).ok();
+    let high = hex()? as i32;
+    Some(LUID {
+        HighPart: high,
+        LowPart: hex()?,
+    })
+}
+
 /// 进程在两次采样间的 GPU 利用率：最忙引擎的占用率。
 pub fn process_usage(prev: &[i64], now: &[i64], elapsed_100ns: f64) -> f32 {
     if prev.len() != now.len() || elapsed_100ns <= 0.0 {
@@ -436,4 +512,29 @@ fn pci_address(luid: LUID) -> Option<[u32; 3]> {
     query_info::<D3DKMT_ADAPTERADDRESS>(luid, KMTQAITYPE_ADAPTERADDRESS)
         .filter(|a| a.BusNumber != u32::MAX)
         .map(|a| [a.BusNumber, a.DeviceNumber, a.FunctionNumber])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn luid_from_instance_name() {
+        let luid = |high, low| {
+            Some(LUID {
+                HighPart: high,
+                LowPart: low,
+            })
+        };
+        assert_eq!(
+            instance_luid("pid_49392_luid_0x00000000_0x0001496D_phys_0"),
+            luid(0, 0x1496d)
+        );
+        assert_eq!(
+            instance_luid("pid_1_luid_0x00000001_0x0001496d_phys_0_eng_0_engtype_3D"),
+            luid(1, 0x1496d)
+        );
+        assert_eq!(instance_luid("pid_1"), None);
+        assert_eq!(instance_luid("pid_1_luid_0x00000001"), None);
+    }
 }

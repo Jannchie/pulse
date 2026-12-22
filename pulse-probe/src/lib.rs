@@ -257,6 +257,8 @@ pub struct Collector {
     prev_if: Option<[u64; 2]>,
     cpu_count: u32,
     gpu: Option<gpu::GpuMonitor>,
+    /// 运行中的虚拟机，以 vmwp.exe 的 (pid, 创建时间) 为键；计数器不可用时值为 None，不再重试。
+    vm_gpus: HashMap<(u32, i64), Option<gpu::VmMonitor>>,
     net: Option<net::NetMonitor>,
     net_status: NetStatus,
     elevated: bool,
@@ -299,6 +301,7 @@ impl Collector {
             prev_if: None,
             cpu_count: unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }.max(1),
             gpu: gpu::GpuMonitor::new(),
+            vm_gpus: HashMap::new(),
             net,
             net_status,
             elevated,
@@ -522,6 +525,8 @@ impl Collector {
             }
         }
 
+        self.sample_vm_gpus(&mut processes);
+
         // WSL 2 的虚拟机进程：标上运行中的发行版。
         if let Some(vm) = processes
             .iter_mut()
@@ -575,6 +580,28 @@ impl Collector {
             disks: self.disks.sample(),
             nics: self.nics.sample(),
             collect_time: started.elapsed(),
+        }
+    }
+
+    /// 补上虚拟机的 GPU 用量（见 [`gpu::VmMonitor`]），记到代表虚拟机内存与 CPU 的 vmmem 进程上。
+    fn sample_vm_gpus(&mut self, processes: &mut [Process]) {
+        let Some(monitor) = &self.gpu else {
+            return;
+        };
+        let workers: Vec<usize> = (0..processes.len())
+            .filter(|&i| processes[i].name.eq_ignore_ascii_case("vmwp.exe"))
+            .collect();
+        let key = |p: &Process| (p.pid, p.create_time);
+        self.vm_gpus
+            .retain(|k, _| workers.iter().any(|&i| key(&processes[i]) == *k));
+        for i in workers {
+            let vm = self
+                .vm_gpus
+                .entry(key(&processes[i]))
+                .or_insert_with(|| gpu::VmMonitor::new(processes[i].pid));
+            if let Some(vm) = vm {
+                assign_vm_gpu(processes, i, vm.sample(monitor));
+            }
         }
     }
 
@@ -673,6 +700,28 @@ impl Collector {
     }
 }
 
+/// 把虚拟机的 GPU 用量记到 `worker`（vmwp.exe）的 vmmem 子进程上；没有这样的子进程时留在 vmwp。
+/// 有权限打开 vmwp 时它自己也可能查到一部分，挪走后清零，避免重复计数。
+fn assign_vm_gpu(processes: &mut [Process], worker: usize, usage: gpu::ProcessGpu) {
+    let pid = processes[worker].pid;
+    // WSL 是 vmmemWSL，其他虚拟机是 vmmem 等。
+    let target = processes
+        .iter()
+        .position(|p| {
+            p.parent_pid == pid
+                && p.name
+                    .get(..5)
+                    .is_some_and(|n| n.eq_ignore_ascii_case("vmmem"))
+        })
+        .unwrap_or(worker);
+    let mut set = |i: usize, g: gpu::ProcessGpu| {
+        let p: &mut Process = &mut processes[i];
+        (p.gpu, p.gpu_dedicated, p.gpu_shared) = (g.usage, g.dedicated, g.shared);
+    };
+    set(worker, gpu::ProcessGpu::default());
+    set(target, usage);
+}
+
 fn image_name(raw: &RawProcessInfo) -> String {
     if raw.image_name_buf.is_null() || raw.image_name_len == 0 {
         return match raw.unique_process_id {
@@ -742,6 +791,38 @@ mod tests {
             .expect("self in snapshot");
         assert!(p.path.as_deref().is_some_and(|path| path.ends_with(".exe")));
         assert!(s.mem_total > 0);
+    }
+
+    #[test]
+    fn vm_gpu_goes_to_its_vmmem() {
+        let template = Collector::new().sample().processes.remove(0);
+        let process = |pid, parent_pid, name: &str| Process {
+            pid,
+            parent_pid,
+            name: name.into(),
+            gpu: 0.0,
+            gpu_dedicated: 0,
+            gpu_shared: 0,
+            ..template.clone()
+        };
+        let mut list = vec![
+            process(10, 1, "vmwp.exe"),
+            process(11, 10, "vmmemWSL"),
+            process(20, 1, "vmwp.exe"),
+            process(21, 20, "conhost.exe"),
+        ];
+        list[0].gpu_dedicated = 7;
+        let usage = |dedicated| gpu::ProcessGpu {
+            usage: 50.0,
+            dedicated,
+            shared: 1,
+        };
+        assign_vm_gpu(&mut list, 0, usage(100));
+        assign_vm_gpu(&mut list, 2, usage(200));
+        let dedicated: Vec<u64> = list.iter().map(|p| p.gpu_dedicated).collect();
+        // 没有 vmmem 子进程的虚拟机留在 vmwp 上，不会记到别的虚拟机头上。
+        assert_eq!(dedicated, [0, 100, 200, 0]);
+        assert_eq!(list[1].gpu, 50.0);
     }
 
     #[test]
