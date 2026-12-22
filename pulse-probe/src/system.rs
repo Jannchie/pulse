@@ -1,10 +1,6 @@
 //! CPU 与内存的详细信息：型号、拓扑、缓存、频率；内存构成、内核池；内存条（SMBIOS）。
 
 use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
-use windows::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW,
-    PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
-};
 use windows::Win32::System::Power::{CallNtPowerInformation, ProcessorInformation};
 use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows::Win32::System::Registry::{
@@ -13,7 +9,8 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::SystemInformation::{
     GetLogicalProcessorInformationEx, GetSystemFirmwareTable, RSMB, RelationAll,
 };
-use windows::core::w;
+
+use crate::pdh;
 
 #[derive(Clone, Debug, Default)]
 pub struct CpuInfo {
@@ -141,77 +138,30 @@ pub struct CpuSpeed {
 /// 实际运行频率：`% Processor Performance` 是实际性能相对额定性能的百分比（APERF/MPERF），
 /// 乘以基准频率即得含睿频的有效频率。任务管理器的"速度"与 [`current_mhz`] 只是各核额定频率，
 /// 混合架构上还会被能效核拉低（12900K：16×3.19 + 8×2.39 → 2.92 GHz）。
-pub struct CpuFrequency {
-    query: PDH_HQUERY,
-    counter: PDH_HCOUNTER,
-    buf: Vec<u64>,
-}
+pub struct CpuFrequency(pdh::Query<1>);
 
 impl CpuFrequency {
     /// 计数器不可用（性能计数器被禁用等）时返回 None。
     pub fn new() -> Option<Self> {
-        let mut query = PDH_HQUERY::default();
-        if unsafe { PdhOpenQueryW(None, 0, &mut query) } != 0 {
-            return None;
-        }
-        let mut counter = PDH_HCOUNTER::default();
-        // 英文路径，不受系统语言影响；通配取每个逻辑处理器。
-        let path = w!(r"\Processor Information(*)\% Processor Performance");
-        if unsafe { PdhAddEnglishCounterW(query, path, 0, &mut counter) } != 0 {
-            unsafe { PdhCloseQuery(query) };
-            return None;
-        }
-        // 百分比计数器需要两次采样，先建立基线。
-        unsafe { PdhCollectQueryData(query) };
-        Some(Self {
-            query,
-            counter,
-            buf: Vec::new(),
-        })
+        // 通配取每个逻辑处理器。
+        pdh::Query::new([r"\Processor Information(*)\% Processor Performance"]).map(Self)
     }
 
     /// 自上次调用以来的平均有效频率。
     pub fn sample(&mut self, info: &CpuInfo) -> Option<CpuSpeed> {
-        if info.base_mhz == 0 || unsafe { PdhCollectQueryData(self.query) } != 0 {
+        if info.base_mhz == 0 || !self.0.collect() {
             return None;
         }
-        let (mut size, mut count) = (0u32, 0u32);
-        unsafe {
-            PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, None)
-        };
-        if size == 0 {
-            return None;
-        }
-        self.buf.resize((size as usize).div_ceil(8), 0);
-        let items = self.buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-        if unsafe {
-            PdhGetFormattedCounterArrayW(
-                self.counter,
-                PDH_FMT_DOUBLE,
-                &mut size,
-                &mut count,
-                Some(items),
-            )
-        } != 0
-        {
-            return None;
-        }
-        let items = unsafe { std::slice::from_raw_parts(items, count as usize) };
         // [全部, 性能核, 能效核] 的 (百分比之和, 个数)
         let mut acc = [(0.0f64, 0u32); 3];
-        for item in items {
-            if item.FmtValue.CStatus != 0 {
-                continue;
-            }
+        self.0.for_each(0, |name, pct| {
             // 实例名为"组,序号"；跳过 _Total 与"组,_Total"。
-            let name = unsafe { item.szName.to_string() }.unwrap_or_default();
             let Some((group, index)) = name.split_once(',') else {
-                continue;
+                return;
             };
             let Ok(index) = index.parse::<usize>() else {
-                continue;
+                return;
             };
-            let pct = unsafe { item.FmtValue.Anonymous.doubleValue };
             let mut add = |k: usize| {
                 acc[k].0 += pct;
                 acc[k].1 += 1;
@@ -220,7 +170,7 @@ impl CpuFrequency {
             if info.hybrid() && group == "0" {
                 add(if info.is_efficient(index) { 2 } else { 1 });
             }
-        }
+        });
         let mhz = |(sum, n): (f64, u32)| {
             (n > 0).then(|| (info.base_mhz as f64 * sum / n as f64 / 100.0).round() as u32)
         };
@@ -229,12 +179,6 @@ impl CpuFrequency {
             performance: mhz(acc[1]),
             efficient: mhz(acc[2]),
         })
-    }
-}
-
-impl Drop for CpuFrequency {
-    fn drop(&mut self) {
-        unsafe { PdhCloseQuery(self.query) };
     }
 }
 

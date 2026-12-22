@@ -14,6 +14,7 @@ pub mod locks;
 pub mod net;
 pub mod nic;
 pub mod os;
+mod pdh;
 pub mod ports;
 pub mod power;
 pub mod runtime;
