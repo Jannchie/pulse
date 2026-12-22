@@ -3,6 +3,9 @@
   <h1 align="center">Pulse</h1>
   <p align="center">
     <a href="https://github.com/Jannchie/pulse/actions/workflows/ci.yml"><img src="https://github.com/Jannchie/pulse/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://harl.jannchie.com/u/jannchie?project=pulse"><img src="https://harl.jannchie.com/badge/jannchie/tokens.svg?project=pulse&amp;range=all&amp;lang=zh-CN" alt="Harness Tokens"></a>
+    <a href="https://harl.jannchie.com/u/jannchie?project=pulse"><img src="https://harl.jannchie.com/badge/jannchie/cost.svg?project=pulse&amp;range=all&amp;lang=zh-CN" alt="Harness 费用"></a>
+    <a href="https://harl.jannchie.com/u/jannchie?project=pulse"><img src="https://harl.jannchie.com/badge/jannchie/hours.svg?project=pulse&amp;range=all&amp;lang=zh-CN" alt="Harness 时长"></a>
   </p>
   <p align="center">中文 · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a></p>
   <img src="docs/screenshot.zh.png" alt="Pulse 性能页">
