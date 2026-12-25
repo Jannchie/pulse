@@ -1,0 +1,6 @@
+# 固定版本：跟着 stable 浮动时，新版 Clippy 的 lint 会让没改过的代码在 CI 上突然失败。
+# 升级时改这里，并在同一个 PR 里修掉新 lint。
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

@@ -248,7 +248,7 @@ impl GpuMonitor {
                     shared_used,
                     temperature: perf.and_then(|d| deci_celsius(d.Temperature)),
                     fan_rpm: perf.filter(|_| a.has_fan).map(|d| d.FanRPM),
-                    power: perf.and_then(|d| (d.Power > 0).then(|| d.Power as f32 / 1000.0)),
+                    power: perf.and_then(|d| (d.Power > 0).then_some(d.Power as f32 / 1000.0)),
                 }
             })
             .collect();
@@ -505,7 +505,7 @@ fn query_info<T: Default>(luid: LUID, kind: KMTQUERYADAPTERINFOTYPE) -> Option<T
 
 /// 驱动以 0.1°C 为单位报告温度；0 表示没有传感器。
 fn deci_celsius(v: u32) -> Option<f32> {
-    (v > 0).then(|| v as f32 / 10.0)
+    (v > 0).then_some(v as f32 / 10.0)
 }
 
 fn pci_address(luid: LUID) -> Option<[u32; 3]> {
