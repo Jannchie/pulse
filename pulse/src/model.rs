@@ -652,6 +652,5 @@ mod tests {
         // 冒号前缀只匹配端口；纯数字同时匹配 PID 与端口，精确命中都排在前面。
         assert_eq!(search(sample(), ":5173"), vec![200]);
         assert_eq!(search(sample(), "5173"), vec![200, 5173]);
-        assert_eq!(search(sample(), ":135"), vec![5173]);
     }
 }

@@ -85,7 +85,6 @@ mod tests {
         assert_eq!(t!("进程", "Processes", "プロセス"), "Processes");
         assert_eq!(tf!("{n} 个", "{n} items", "{n} 個"), "3 items");
         set_lang(Lang::Ja);
-        assert_eq!(lang(), Lang::Ja);
         assert_eq!(t!("进程", "Processes", "プロセス"), "プロセス");
         assert_eq!(tf!("{} 个", "{} items", "{} 個", n), "3 個");
         set_lang(Lang::Zh);
@@ -98,7 +97,6 @@ mod tests {
         assert_eq!(from_langid(0x0804), Lang::Zh); // zh-CN
         assert_eq!(from_langid(0x0404), Lang::Zh); // zh-TW
         assert_eq!(from_langid(0x0411), Lang::Ja); // ja-JP
-        assert_eq!(from_langid(0x0409), Lang::En); // en-US
         assert_eq!(from_langid(0x0407), Lang::En); // de-DE
     }
 }

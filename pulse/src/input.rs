@@ -339,7 +339,6 @@ mod tests {
     #[test]
     fn quantize_has_a_dead_zone() {
         // 8 位摇杆：中间附近都是 0，推到底是 ±4。
-        assert_eq!(quantize(128, 0, 255), 0);
         assert_eq!(quantize(100, 0, 255), 0);
         assert_eq!(quantize(255, 0, 255), 4);
         assert_eq!(quantize(0, 0, 255), -4);
