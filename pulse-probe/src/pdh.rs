@@ -40,16 +40,16 @@ impl<const N: usize> Query<N> {
         unsafe { PdhCollectQueryData(self.query) == 0 }
     }
 
-    /// 对第 `index` 个计数器的每个有效实例调用 `f(实例名, 值)`；读不到时返回 false。
+    /// 对第 `index` 个计数器的每个有效实例调用 `f(实例名, 值)`；读不到时一次也不调用。
     /// 同名实例会各出现一次。
-    pub fn for_each(&mut self, index: usize, mut f: impl FnMut(&str, f64)) -> bool {
+    pub fn for_each(&mut self, index: usize, mut f: impl FnMut(&str, f64)) {
         let counter = self.counters[index];
         let (mut size, mut count) = (0u32, 0u32);
         unsafe {
             PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None)
         };
         if size == 0 {
-            return false;
+            return;
         }
         // 用 u64 保证 8 字节对齐。
         self.buf.resize((size as usize).div_ceil(8), 0);
@@ -64,7 +64,7 @@ impl<const N: usize> Query<N> {
             )
         } != 0
         {
-            return false;
+            return;
         }
         for item in unsafe { std::slice::from_raw_parts(items, count as usize) } {
             if item.FmtValue.CStatus != 0 {
@@ -73,7 +73,6 @@ impl<const N: usize> Query<N> {
             let name = unsafe { item.szName.to_string() }.unwrap_or_default();
             f(&name, unsafe { item.FmtValue.Anonymous.doubleValue });
         }
-        true
     }
 }
 

@@ -333,30 +333,29 @@ impl VmMonitor {
             return ProcessGpu::default();
         }
         let known = |name: &str| {
-            instance_luid(name).filter(|l| monitor.adapters.iter().any(|a| a.luid == *l))
+            instance_luid(name).is_some_and(|l| monitor.adapters.iter().any(|a| a.luid == l))
         };
-        let (mut dedicated, mut shared) = (0.0, 0.0);
-        self.0.for_each(0, |name, v| {
-            if known(name).is_some() {
-                dedicated += v;
-            }
-        });
-        self.0.for_each(1, |name, v| {
-            if known(name).is_some() {
-                shared += v;
-            }
-        });
+        let mut sum = |counter| {
+            let mut total = 0.0;
+            self.0.for_each(counter, |name, v| {
+                if known(name) {
+                    total += v;
+                }
+            });
+            total as u64
+        };
+        let (dedicated, shared) = (sum(0), sum(1));
         // 同名实例是不同客户机进程在同一个引擎上的占用，先相加，再取最忙的引擎。
         let mut engines: HashMap<String, f64> = HashMap::new();
         self.0.for_each(2, |name, v| {
-            if known(name).is_some() {
+            if known(name) {
                 *engines.entry(name.to_string()).or_default() += v;
             }
         });
         ProcessGpu {
             usage: engines.into_values().fold(0.0, f64::max).min(100.0) as f32,
-            dedicated: dedicated as u64,
-            shared: shared as u64,
+            dedicated,
+            shared,
         }
     }
 }
