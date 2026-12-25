@@ -10,9 +10,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# 检查与 release 构建没有先后依赖，也不共用编译产物，所以并行跑；各用各的缓存。
 jobs:
-  build:
+  check:
     runs-on: windows-latest
+    env:
+      # 不需要调试信息：链接更快，缓存更小。
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
 
@@ -30,6 +35,21 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+  build:
+    runs-on: windows-latest
+    env:
+      # 全量 LTO 加单个 codegen unit 是构建里最慢的部分，只在 release.yml 打正式包时用。
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    steps:
+      - uses: actions/checkout@v4
+
+      # 版本与组件见 rust-toolchain.toml。
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: Build
         run: cargo build --release
