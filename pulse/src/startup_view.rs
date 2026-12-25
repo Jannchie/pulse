@@ -143,13 +143,18 @@ pub fn show(
                 actions.push(StartupAction::OpenFolder);
             }
             if !elevated {
-                ui.label(
-                    RichText::new(t!(
-                        "修改\"所有用户\"的启动项需要管理员权限",
-                        "Changing all-users items requires admin rights", "全ユーザーの項目を変更するには管理者権限が必要です"
-                    ))
-                    .size(12.0)
-                    .color(p.faint),
+                // 窗口较窄时放不下全文：截断，悬停显示全文，不压到左侧的筛选按钮。
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(t!(
+                            "修改\"所有用户\"的启动项需要管理员权限",
+                            "Changing all-users items requires admin rights",
+                            "全ユーザーの項目を変更するには管理者権限が必要です"
+                        ))
+                        .size(12.0)
+                        .color(p.faint),
+                    )
+                    .truncate(),
                 );
             }
         });
