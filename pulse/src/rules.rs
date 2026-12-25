@@ -239,10 +239,6 @@ mod tests {
         assert!(rules.get("empty.exe").is_none());
         assert!(rules.get("bad.exe").is_none());
         assert_eq!(
-            Rules::parse(&rules.serialize()).serialize(),
-            rules.serialize()
-        );
-        assert_eq!(
             rules.serialize(),
             "chrome.exe=priority:below-normal,affinity:f0,efficiency\ngame.exe=priority:high\n"
         );

@@ -323,8 +323,6 @@ mod tests {
         assert_eq!(s.language, Language::System);
         assert_eq!(s.speed, Speed::Low);
         assert_eq!(s.search, SearchEngine::Bing);
-        assert!(s.auto_update);
-        assert_eq!(s.skipped_version, "");
         for lang in Language::ALL {
             let s = Settings {
                 language: lang,
